@@ -4,7 +4,6 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   Image,
   TouchableOpacity,
   ScrollView,
@@ -14,9 +13,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { COLORS } from '../../constants/colors';
 import * as Storage from '../../utils/storage';
-
-// Données simulées (remplacées par des données réelles plus tard)
-const MOCK_USER = {
+import secureStorage from '../../utils/secureStorage';
+import { sanitize } from '../../utils/sanitize';
+import rateLimit from '../../utils/rateLimit';
+import auth from '../../utils/auth';
+import { SafeAreaView } from 'react-native-safe-area-context';
+// Données par défaut
+const DEFAULT_USER = {
   name: 'Sophie Martin',
   email: 'sophie.martin@email.com',
   avatar: 'https://randomuser.me/api/portraits/women/68.jpg',
@@ -27,29 +30,62 @@ const MOCK_USER = {
 
 const ProfileScreen = () => {
   const navigation = useNavigation();
-  const [user, setUser] = useState(MOCK_USER);
+  const [user, setUser] = useState(DEFAULT_USER);
   const [favoritesCount, setFavoritesCount] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const loadUserData = async () => {
-      // Charger les données utilisateur depuis le stockage
-      const savedUser = await Storage.getUserData();
-      if (savedUser) {
-        setUser((prev) => ({ ...prev, ...savedUser }));
+      try {
+        // Charger les données utilisateur depuis le stockage sécurisé
+        const savedUser = await secureStorage.getItem('auth_user');
+        if (savedUser) {
+          setUser((prev) => ({ ...prev, ...savedUser }));
+        }
+        
+        // Charger le nombre de favoris depuis le stockage sécurisé
+        const favorites = await secureStorage.getItem('favorites');
+        setFavoritesCount(favorites?.length || 0);
+      } catch (error) {
+        console.error('Erreur chargement profil:', error);
+      } finally {
+        setLoading(false);
       }
-      // Charger le nombre de favoris
-      const favorites = await Storage.getFavorites();
-      setFavoritesCount(favorites.length);
     };
     loadUserData();
   }, []);
 
-  // --- Fonctions des actions ---
+  // --- Fonctions des actions sécurisées ---
   const handleEditProfile = () => {
-    Alert.alert('Modifier le profil', 'Cette fonctionnalité est en cours de développement.');
+    Alert.alert(
+      'Modifier le profil',
+      'Cette fonctionnalité est en cours de développement.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        { 
+          text: 'Simuler',
+          onPress: async () => {
+            const updatedUser = {
+              ...user,
+              name: 'Sophie Martin',
+              updatedAt: new Date().toISOString(),
+            };
+            await secureStorage.setItem('auth_user', updatedUser);
+            setUser(updatedUser);
+            Alert.alert('Succès', 'Profil mis à jour !');
+          }
+        }
+      ]
+    );
   };
 
   const handlePaymentMethods = () => {
+    // Rate limiting pour éviter les abus
+    const rateCheck = rateLimit.check('payment_methods', 3, 60000);
+    if (!rateCheck.allowed) {
+      Alert.alert('Trop de requêtes', 'Veuillez patienter avant de réessayer.');
+      return;
+    }
     Alert.alert('Méthodes de paiement', 'Aucune méthode enregistrée.');
   };
 
@@ -57,8 +93,14 @@ const ProfileScreen = () => {
     Alert.alert('Mes billets', 'Vous n\'avez pas encore de billets.');
   };
 
-  const handleFavorites = () => {
-    Alert.alert('Favoris', `Vous avez ${favoritesCount} destinations favorites.`);
+  const handleFavorites = async () => {
+    const rateCheck = rateLimit.check('favorites', 5, 60000);
+    if (!rateCheck.allowed) {
+      Alert.alert('Trop de requêtes', 'Veuillez patienter avant de réessayer.');
+      return;
+    }
+    const favorites = await secureStorage.getItem('favorites');
+    Alert.alert('Favoris', `Vous avez ${favorites?.length || 0} destinations favorites.`);
   };
 
   const handleSettings = () => {
@@ -69,8 +111,28 @@ const ProfileScreen = () => {
     Alert.alert('Centre d\'aide', 'Comment pouvons-nous vous aider ?');
   };
 
+  const handleLogout = async () => {
+    Alert.alert(
+      'Déconnexion',
+      'Êtes-vous sûr de vouloir vous déconnecter ?',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Se déconnecter',
+          style: 'destructive',
+          onPress: async () => {
+            await auth.logout();
+            setUser(DEFAULT_USER);
+            Alert.alert('Succès', 'Déconnecté avec succès');
+          }
+        }
+      ]
+    );
+  };
+
   const handleStatsPress = (type) => {
-    Alert.alert('Statistiques', `Vous avez ${user[type]} ${type}.`);
+    const value = user[type] || 0;
+    Alert.alert('Statistiques', `Vous avez ${value} ${type}.`);
   };
 
   const menuItems = [
@@ -80,11 +142,21 @@ const ProfileScreen = () => {
     { icon: 'heart-outline', title: 'Favoris', badge: favoritesCount > 0 ? favoritesCount.toString() : null, onPress: handleFavorites },
     { icon: 'settings-outline', title: 'Paramètres', badge: null, onPress: handleSettings },
     { icon: 'help-circle-outline', title: 'Centre d\'aide', badge: null, onPress: handleHelp },
+    { icon: 'log-out-outline', title: 'Déconnexion', badge: null, onPress: handleLogout, danger: true },
   ];
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.centerContent}>
+          <Text>Chargement...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* En-tête */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => navigation.openDrawer()} style={styles.menuButton}>
           <Ionicons name="menu-outline" size={28} color={COLORS.white} />
@@ -94,17 +166,15 @@ const ProfileScreen = () => {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        {/* Profil utilisateur */}
         <View style={styles.profileSection}>
           <Image source={{ uri: user.avatar }} style={styles.avatar} />
-          <Text style={styles.userName}>{user.name}</Text>
-          <Text style={styles.userEmail}>{user.email}</Text>
+          <Text style={styles.userName}>{sanitize.string(user.name)}</Text>
+          <Text style={styles.userEmail}>{sanitize.string(user.email)}</Text>
           <TouchableOpacity style={styles.editButton} onPress={handleEditProfile}>
             <Text style={styles.editButtonText}>Modifier le profil</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Statistiques */}
         <View style={styles.statsSection}>
           {[
             { key: 'trips', label: 'Voyages', icon: 'briefcase-outline' },
@@ -123,13 +193,22 @@ const ProfileScreen = () => {
           ))}
         </View>
 
-        {/* Menu */}
         <View style={styles.menuSection}>
           {menuItems.map((item, index) => (
-            <TouchableOpacity key={index} style={styles.menuItem} onPress={item.onPress}>
+            <TouchableOpacity 
+              key={index} 
+              style={[styles.menuItem, item.danger && styles.menuItemDanger]} 
+              onPress={item.onPress}
+            >
               <View style={styles.menuItemLeft}>
-                <Ionicons name={item.icon} size={22} color={COLORS.gray600} />
-                <Text style={styles.menuItemTitle}>{item.title}</Text>
+                <Ionicons 
+                  name={item.icon} 
+                  size={22} 
+                  color={item.danger ? COLORS.danger : COLORS.gray600} 
+                />
+                <Text style={[styles.menuItemTitle, item.danger && styles.menuItemDangerText]}>
+                  {item.title}
+                </Text>
               </View>
               <View style={styles.menuItemRight}>
                 {item.badge && (
@@ -148,7 +227,6 @@ const ProfileScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  // ... (vos styles existants, légèrement modifiés pour les icônes)
   container: { flex: 1, backgroundColor: COLORS.gray50 },
   header: {
     backgroundColor: COLORS.primary,
@@ -161,6 +239,7 @@ const styles = StyleSheet.create({
   },
   menuButton: { padding: 4 },
   headerTitle: { fontSize: 20, fontWeight: 'bold', color: COLORS.white },
+  centerContent: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   profileSection: {
     backgroundColor: COLORS.white,
     alignItems: 'center',
@@ -199,8 +278,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.gray100,
   },
+  menuItemDanger: { borderBottomColor: COLORS.gray100 },
   menuItemLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   menuItemTitle: { fontSize: 16, color: COLORS.gray700 },
+  menuItemDangerText: { color: COLORS.danger },
   menuItemRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   badge: {
     backgroundColor: COLORS.danger,

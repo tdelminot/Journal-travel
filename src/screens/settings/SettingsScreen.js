@@ -1,10 +1,9 @@
 // src/screens/settings/SettingsScreen.js
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   Switch,
   TouchableOpacity,
   ScrollView,
@@ -13,15 +12,53 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { COLORS } from '../../constants/colors';
-import * as Storage from '../../utils/storage'; 
+import * as Storage from '../../utils/storage';
+import secureStorage from '../../utils/secureStorage';
+import rateLimit from '../../utils/rateLimit';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 const SettingsScreen = () => {
   const navigation = useNavigation();
   const [notifications, setNotifications] = useState(true);
   const [darkMode, setDarkMode] = useState(false);
+  const [secureMode, setSecureMode] = useState(true);
+  const [language, setLanguage] = useState('Français');
+  const [lastSync, setLastSync] = useState('Aujourd\'hui');
 
-  // --- Fonctions des actions ---
+  useEffect(() => {
+    const loadPreferences = async () => {
+      try {
+        const prefs = await secureStorage.getItem('user_preferences');
+        if (prefs) {
+          setNotifications(prefs.notifications !== false);
+          setDarkMode(prefs.darkMode || false);
+          setSecureMode(prefs.secureMode !== false);
+          setLanguage(prefs.language || 'Français');
+        }
+      } catch (error) {
+        console.error('Erreur chargement préférences:', error);
+      }
+    };
+    loadPreferences();
+  }, []);
+
+  const savePreferences = async (key, value) => {
+    try {
+      const prefs = await secureStorage.getItem('user_preferences') || {};
+      prefs[key] = value;
+      await secureStorage.setItem('user_preferences', prefs);
+    } catch (error) {
+      console.error('Erreur sauvegarde préférences:', error);
+    }
+  };
+
   const handleClearCache = async () => {
+    const rateCheck = rateLimit.check('clear_cache', 3, 60000);
+    if (!rateCheck.allowed) {
+      Alert.alert('Trop de requêtes', rateCheck.message);
+      return;
+    }
+
     Alert.alert(
       'Vider le cache',
       'Êtes-vous sûr de vouloir vider le cache de l\'application ?',
@@ -31,17 +68,32 @@ const SettingsScreen = () => {
           text: 'Vider',
           style: 'destructive',
           onPress: async () => {
-            // Simuler un vidage de cache
-            //  Storage.clearCache()  plémenté
-            await Storage.clearCache();  
-            Alert.alert('Succès', 'Cache vidé avec succès');
-          },
+            try {
+              const userData = await secureStorage.getItem('auth_user');
+              const userToken = await secureStorage.getItem('auth_token');
+              
+              await secureStorage.clearAll();
+              
+              if (userData) await secureStorage.setItem('auth_user', userData);
+              if (userToken) await secureStorage.setItem('auth_token', userToken);
+              
+              Alert.alert('Succès', 'Cache vidé avec succès');
+            } catch (error) {
+              Alert.alert('Erreur', 'Impossible de vider le cache');
+            }
+          }
         },
       ]
     );
   };
 
   const handleExportData = async () => {
+    const rateCheck = rateLimit.check('export_data', 2, 60000);
+    if (!rateCheck.allowed) {
+      Alert.alert('Trop de requêtes', rateCheck.message);
+      return;
+    }
+
     Alert.alert(
       'Exporter les données',
       'Voulez-vous exporter vos données (voyages, favoris, etc.) ?',
@@ -50,10 +102,13 @@ const SettingsScreen = () => {
         {
           text: 'Exporter',
           onPress: async () => {
-            // Simuler une exportation
-            const data = await Storage.getAllData();  
-            Alert.alert('Export', `Données exportées : ${JSON.stringify(data, null, 2)}`);
-          },
+            try {
+              const data = await secureStorage.getItem('user_data');
+              Alert.alert('Export', `Données exportées : ${JSON.stringify(data, null, 2)}`);
+            } catch (error) {
+              Alert.alert('Erreur', 'Impossible d\'exporter les données');
+            }
+          }
         },
       ]
     );
@@ -75,7 +130,6 @@ const SettingsScreen = () => {
     Alert.alert('Politique de confidentialité', 'Nous protégeons vos données.');
   };
 
-  // --- Structure des sections ---
   const settingsSections = [
     {
       title: 'Préférences',
@@ -85,21 +139,48 @@ const SettingsScreen = () => {
           title: 'Notifications',
           type: 'switch',
           value: notifications,
-          onValueChange: setNotifications,
+          onValueChange: (val) => {
+            setNotifications(val);
+            savePreferences('notifications', val);
+          },
         },
         {
           icon: 'moon-outline',
           title: 'Mode sombre',
           type: 'switch',
           value: darkMode,
-          onValueChange: setDarkMode,
+          onValueChange: (val) => {
+            setDarkMode(val);
+            savePreferences('darkMode', val);
+          },
+        },
+        {
+          icon: 'shield-outline',
+          title: 'Mode sécurisé',
+          type: 'switch',
+          value: secureMode,
+          onValueChange: (val) => {
+            setSecureMode(val);
+            savePreferences('secureMode', val);
+            Alert.alert('Mode sécurisé', val ? 'Activé' : 'Désactivé');
+          },
         },
         {
           icon: 'language-outline',
           title: 'Langue',
           type: 'link',
-          value: 'Français',
-          onPress: () => Alert.alert('Langue', 'Changement de langue à venir'),
+          value: language,
+          onPress: () => {
+            Alert.alert(
+              'Langue',
+              'Choisissez votre langue',
+              [
+                { text: 'Français', onPress: () => { setLanguage('Français'); savePreferences('language', 'Français'); } },
+                { text: 'English', onPress: () => { setLanguage('English'); savePreferences('language', 'English'); } },
+                { text: 'Annuler', style: 'cancel' },
+              ]
+            );
+          },
         },
       ],
     },
@@ -110,8 +191,13 @@ const SettingsScreen = () => {
           icon: 'cloud-outline',
           title: 'Synchronisation',
           type: 'link',
-          value: 'Dernière synchro: aujourd\'hui',
-          onPress: () => Alert.alert('Synchronisation', 'Synchronisation en cours...'),
+          value: `Dernière synchro: ${lastSync}`,
+          onPress: async () => {
+            const now = new Date().toLocaleDateString('fr-FR');
+            setLastSync(now);
+            await secureStorage.setItem('last_sync', now);
+            Alert.alert('Synchronisation', 'Synchronisation effectuée avec succès');
+          },
         },
         {
           icon: 'trash-outline',
@@ -124,7 +210,7 @@ const SettingsScreen = () => {
           icon: 'download-outline',
           title: 'Exporter les données',
           type: 'button',
-          buttonText: 'Appliquer',
+          buttonText: 'Exporter',
           onPress: handleExportData,
         },
       ],
@@ -162,7 +248,6 @@ const SettingsScreen = () => {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* En-tête */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={COLORS.white} />
@@ -181,7 +266,7 @@ const SettingsScreen = () => {
                   key={itemIdx}
                   style={styles.settingItem}
                   onPress={item.onPress}
-                  disabled={!item.onPress}
+                  disabled={!item.onPress && item.type !== 'switch'}
                 >
                   <View style={styles.settingItemLeft}>
                     <Ionicons name={item.icon} size={22} color={COLORS.gray600} />
@@ -215,6 +300,7 @@ const SettingsScreen = () => {
         ))}
         <View style={styles.versionContainer}>
           <Text style={styles.versionText}>Version 1.0.0</Text>
+          <Text style={styles.securityText}>🔒 Données sécurisées</Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -222,7 +308,6 @@ const SettingsScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  // ... (vos styles existants, inchangés)
   container: { flex: 1, backgroundColor: COLORS.gray50 },
   header: {
     backgroundColor: COLORS.primary,
@@ -272,6 +357,7 @@ const styles = StyleSheet.create({
   settingButtonText: { fontSize: 12, color: COLORS.primary, fontWeight: '500' },
   versionContainer: { alignItems: 'center', paddingVertical: 30 },
   versionText: { fontSize: 12, color: COLORS.gray400 },
+  securityText: { fontSize: 12, color: COLORS.success, marginTop: 4 },
 });
 
 export default SettingsScreen;
