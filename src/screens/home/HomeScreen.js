@@ -7,7 +7,7 @@ import {
   StyleSheet,
   RefreshControl,
   TouchableOpacity,
-  TextInput,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,6 +16,8 @@ import DestinationCard from './DestinationCard';
 import SearchBar from './SearchBar';
 import { destinations } from '../../constants/destinations';
 import { COLORS } from '../../constants/colors';
+import { sanitize } from '../../utils/sanitize';
+import rateLimit from '../../utils/rateLimit';
 
 const HomeScreen = () => {
   const navigation = useNavigation();
@@ -50,7 +52,27 @@ const HomeScreen = () => {
   }, []);
 
   const handleDestinationPress = (destination) => {
-     navigation.navigate('DestinationDetail', { destination });
+    // Vérifier le rate limiting
+    const rateCheck = rateLimit.check('destination_click', 20, 60000);
+    if (!rateCheck.allowed) {
+      Alert.alert('Trop de requêtes', 'Veuillez patienter avant de cliquer à nouveau.');
+      return;
+    }
+
+    // Nettoyer les données de la destination
+    const sanitizedDestination = sanitize.destination(destination);
+    if (!sanitizedDestination) {
+      Alert.alert('Erreur', 'Données de destination invalides');
+      return;
+    }
+
+    navigation.navigate('DestinationDetail', { destination: sanitizedDestination });
+  };
+
+  const handleSearch = (text) => {
+    // Nettoyer la recherche
+    const sanitizedText = sanitize.string(text);
+    setSearchQuery(sanitizedText);
   };
 
   const openDrawer = () => {
@@ -75,7 +97,7 @@ const HomeScreen = () => {
         </TouchableOpacity>
       </View>
 
-      <SearchBar value={searchQuery} onChangeText={setSearchQuery} />
+      <SearchBar value={searchQuery} onChangeText={handleSearch} />
 
       <View style={styles.categoriesContainer}>
         {categories.map(category => (

@@ -32,6 +32,9 @@
       "eas": {
         "projectId": "b9343974-3716-41da-845e-4b0a1b8e9078"
       }
-    }
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
   }
 }

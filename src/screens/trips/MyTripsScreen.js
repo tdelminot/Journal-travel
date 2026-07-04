@@ -5,7 +5,6 @@ import {
   Text,
   StyleSheet,
   FlatList,
-  SafeAreaView,
   TouchableOpacity,
   Alert,
 } from 'react-native';
@@ -14,6 +13,7 @@ import { useNavigation } from '@react-navigation/native';
 import { COLORS } from '../../constants/colors';
 import TripCard from './TripCard';  
 import * as Storage from '../../utils/storage';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 // Données simulées des voyages
 const MOCK_TRIPS = [
