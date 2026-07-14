@@ -12,10 +12,14 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "node": "22.19.0",
+      "env": {
+        "NPM_FLAGS": "--legacy-peer-deps"
       }
     },
     "production": {
-       "distribution": "store"
+      "distribution": "store"
     }
   },
   "submit": {
